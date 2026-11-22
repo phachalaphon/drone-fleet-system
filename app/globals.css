@@ -15,17 +15,17 @@ h2{margin:0 0 10px;font-size:1.08rem;font-weight:600}
 
 /* ---------- layout ---------- */
 .shell{display:flex;min-height:100vh}
-.sidebar{width:248px;flex:none;background:var(--side);color:var(--side-text);display:flex;flex-direction:column;position:sticky;top:0;height:100vh;padding:18px 14px}
-.brand{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;padding:4px 8px 18px}
+.sidebar{width:248px;flex:none;background:var(--side);color:var(--side-text);display:flex;flex-direction:column;position:sticky;top:0;height:100vh;padding:14px 12px}
+.brand{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;padding:2px 8px 8px}
 .brand-logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--primary),#14b8a6);display:grid;place-items:center}
 .brand b{font-size:1.1rem;display:block;line-height:1.1}.brand span{font-size:.72rem;color:var(--side-text)}
-.side-scroll{flex:1;overflow-y:auto;margin:0 -6px;padding:0 6px}
-.side-group{font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;color:#6f8f98;margin:16px 10px 6px}
-.side-link{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;color:var(--side-text);text-decoration:none;font-size:.93rem;margin-bottom:2px;transition:background .15s,color .15s}
+.side-scroll{flex:1;overflow-y:auto;margin:0 -6px;padding:0 6px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent}
+.side-group{font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;color:#6f8f98;margin:10px 10px 4px}
+.side-link{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:9px;color:var(--side-text);text-decoration:none;font-size:.9rem;margin-bottom:1px;transition:background .15s,color .15s}
 .side-link:hover{background:rgba(255,255,255,.07);color:#fff}
 .side-link.active{background:var(--primary);color:#fff;box-shadow:0 4px 12px rgba(15,118,110,.35)}
 .side-link svg{width:18px;height:18px;flex:none}
-.side-user{border-top:1px solid rgba(255,255,255,.1);padding-top:12px;margin-top:8px}
+.side-user{border-top:1px solid rgba(255,255,255,.1);padding-top:10px;margin-top:6px}
 .side-user .small{display:block;word-break:break-all;margin-bottom:8px;color:var(--side-text)}
 .side-user .btn{width:100%;background:rgba(255,255,255,.08);color:#fff;border-color:rgba(255,255,255,.15)}
 .side-user .btn:hover{background:rgba(255,255,255,.16)}
