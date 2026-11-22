@@ -118,18 +118,7 @@ export default function ChatPage() {
         )}
         {messages.map((m, i) => (
           <div key={i} style={{ margin: '12px 0', textAlign: m.role === 'user' ? 'right' : 'left' }}>
-            <div
-              style={{
-                display: 'inline-block',
-                maxWidth: '100%',
-                padding: '10px 14px',
-                borderRadius: 10,
-                background: m.role === 'user' ? '#2563eb' : '#eef2f7',
-                color: m.role === 'user' ? '#fff' : 'inherit',
-                textAlign: 'left',
-                whiteSpace: 'pre-wrap',
-              }}
-            >
+            <div className={'chat-bubble ' + (m.role === 'user' ? 'user' : 'bot')}>
               {m.text}
             </div>
             {m.role === 'assistant' && <Evidence items={m.evidence} />}
@@ -147,14 +136,13 @@ export default function ChatPage() {
       </details>
 
       <form
-        style={{ display: 'flex', gap: 8 }}
+        className="chat-form"
         onSubmit={(e) => {
           e.preventDefault()
           send()
         }}
       >
         <input
-          style={{ flex: 1 }}
           value={input}
           maxLength={500}
           onChange={(e) => setInput(e.target.value)}

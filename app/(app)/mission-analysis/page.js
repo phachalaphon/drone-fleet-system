@@ -14,6 +14,7 @@ export default function MissionAnalysis() {
         title="สรุปภารกิจ (จำนวนเที่ยวบิน เวลา และระยะทาง)"
         view="v_mission_flight_summary"
         order={ORDER_MISSION}
+        chart={{ label: 'title', value: 'flights', top: 8 }}
         columns={[
           { key: 'title', label: 'ภารกิจ' },
           { key: 'mission_type', label: 'ประเภท' },

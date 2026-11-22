@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
+import DroneArt from '@/components/DroneArt'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -41,10 +42,16 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="login-wrap">
-      <form className="card login" onSubmit={submit}>
-        <h1>Drone Fleet</h1>
-        <p className="muted">ระบบจัดการฝูงโดรนและภารกิจ</p>
+    <div className="login-page">
+      <div className="login-art">
+        <DroneArt />
+        <h2>ระบบจัดการฝูงโดรนและภารกิจแบบครบวงจร</h2>
+        <p>ภารกิจ เที่ยวบิน นักบิน การจอง และการซ่อมบำรุง ในที่เดียว พร้อมผู้ช่วย Chat ที่ตอบจากข้อมูลจริง</p>
+      </div>
+      <div className="login-form-wrap">
+      <form className="login" onSubmit={submit}>
+        <h1>{mode === 'signin' ? 'เข้าสู่ระบบ' : 'สมัครสมาชิก'}</h1>
+        <p className="muted">Drone Fleet &amp; Mission Management</p>
 
         <label>
           อีเมล
@@ -85,6 +92,7 @@ export default function LoginPage() {
           {mode === 'signin' ? 'ยังไม่มีบัญชี? สมัครสมาชิก' : 'มีบัญชีแล้ว? เข้าสู่ระบบ'}
         </button>
       </form>
+      </div>
     </div>
   )
 }

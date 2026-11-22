@@ -5,8 +5,12 @@ import Nav from '@/components/Nav'
 export default function AppLayout({ children }) {
   return (
     <AuthGuard>
-      <Nav />
-      <main className="container">{children}</main>
+      <div className="shell">
+        <Nav />
+        <main className="main">
+          <div className="container">{children}</div>
+        </main>
+      </div>
     </AuthGuard>
   )
 }
