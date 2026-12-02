@@ -4,12 +4,11 @@ import { toolDeclarations, runTool, schemaGuide } from '@/lib/chatTools'
 
 export const maxDuration = 60
 
-const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+const normalizeModel = (value) => String(value || '').trim().replace(/^models\//, '')
+const MODEL = normalizeModel(process.env.GEMINI_MODEL) || 'gemini-3.5-flash-lite'
 const MAX_STEPS = 5
 const CALL_TIMEOUT_MS = 18000
 const TOTAL_BUDGET_MS = 50000
-// ไม่บังคับ: ตั้ง GEMINI_THINKING=low (หรือ minimal) ใน Vercel เพื่อให้โมเดลคิดน้อยลงและตอบเร็วขึ้น
-const THINKING = process.env.GEMINI_THINKING
 
 const SYSTEM_PROMPT = `คุณคือผู้ช่วยตอบคำถามเกี่ยวกับระบบจัดการฝูงโดรนและภารกิจ (ซ่อมบำรุง/คลังอะไหล่, ภารกิจ/เที่ยวบิน, นักบิน/การจอง)
 กติกา:
@@ -34,13 +33,16 @@ async function callGeminiOnce(model, contents, deadline, opts = {}) {
       systemInstruction: { parts: [{ text: SYSTEM_PROMPT + `\nวันนี้ตามเวลาไทย: ${new Date(Date.now()+7*3600000).toISOString().slice(0,10)}` }] },
       contents,
       tools: [{ functionDeclarations: toolDeclarations }], toolConfig: { functionCallingConfig: { mode: opts.noTools ? 'NONE' : 'AUTO' } },
-      generationConfig: { temperature: 0, ...(!opts.noThinking && THINKING ? { thinkingConfig: { thinkingLevel: THINKING } } : {}) },
+      generationConfig: { temperature: 0 },
     }),
   })
   if (!res.ok) {
-    const t = await res.text()
-    const err = new Error(`Gemini ${res.status} (${model}): ${t.slice(0, 300)}`)
+    const detail = await res.json().catch(() => ({}))
+    const reason = String(detail.error?.message || '')
+    const err = new Error(`Gemini HTTP ${res.status}`)
     err.status = res.status
+    err.model = model
+    err.kind = /api.?key.*(?:invalid|not valid|expired|blocked|leaked)|API_KEY_INVALID/i.test(reason) ? 'KEY_INVALID' : /quota|rate limit|resource exhausted/i.test(reason) ? 'QUOTA' : /billing|payment/i.test(reason) ? 'BILLING' : /model.*(?:not found|not supported|no longer available|not available)|not found for API version/i.test(reason) ? 'MODEL_UNAVAILABLE' : /function|schema|parameter|payload|thinking|signature/i.test(reason) ? 'REQUEST_FORMAT' : 'UPSTREAM'
     throw err
   }
   return res.json()
@@ -48,9 +50,9 @@ async function callGeminiOnce(model, contents, deadline, opts = {}) {
 
 
 // ลองโมเดลหลักก่อน ถ้า Gemini ยุ่ง/ไม่มีโมเดล (503/429/404) จะลองซ้ำ แล้วสลับไปโมเดลสำรองใน GEMINI_FALLBACK_MODELS (คั่นด้วยจุลภาค)
-const FALLBACKS = (process.env.GEMINI_FALLBACK_MODELS || '').split(',').map((m) => m.trim()).filter(Boolean)
+const FALLBACKS = (process.env.GEMINI_FALLBACK_MODELS || '').split(',').map(normalizeModel).filter(Boolean)
 async function callGemini(contents, deadline, opts = {}) {
-  const models = [MODEL, ...FALLBACKS]
+  const models = [...new Set([MODEL, ...FALLBACKS])]
   let lastErr
   for (const model of models) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -59,7 +61,7 @@ async function callGemini(contents, deadline, opts = {}) {
       } catch (e) {
         lastErr = e
         // หมดเวลา/ไม่มีโมเดล/ผิดพลาดฝั่ง Google: สลับไปโมเดลถัดไปทันที ไม่ลองตัวเดิมซ้ำ
-        if (e.status === 404 || e.name === 'TimeoutError' || e.name === 'AbortError') break
+        if (e.status === 404 || e.kind === 'MODEL_UNAVAILABLE' || e.name === 'TimeoutError' || e.name === 'AbortError') break
         if (![503, 429, 500].includes(e.status)) throw e
         if (deadline - Date.now() < 6000) throw e
         await new Promise((r) => setTimeout(r, 600))
@@ -135,7 +137,21 @@ async function handle(req) {
       if (step === MAX_STEPS - 1) answer = 'ขออภัย ประมวลผลไม่เสร็จภายในจำนวนครั้งที่กำหนด ลองถามให้เจาะจงขึ้น'
     }
   } catch (e) {
-    return NextResponse.json({ error: e.status === 429 ? 'Gemini จำกัดจำนวนการเรียกหรือโควตาหมด' : 'เรียก Gemini ไม่สำเร็จ กรุณาตรวจสอบการตั้งค่าและโควตา' }, { status: 502 })
+    const status = Number(e.status) || 0
+    const kind = e.kind || (e.name === 'TimeoutError' || e.name === 'AbortError' || /หมดเวลา/.test(e.message || '') ? 'TIMEOUT' : 'NETWORK')
+    const labels = {
+      KEY_INVALID: 'API Key ไม่ถูกต้อง หมดอายุ หรือถูกปิดใช้งาน',
+      QUOTA: 'โควตาหมดหรือเรียกถี่เกินกำหนด',
+      BILLING: 'ตรวจสอบการเปิดใช้งาน Billing',
+      MODEL_UNAVAILABLE: 'โมเดลไม่พร้อมใช้งานสำหรับ API Key นี้',
+      REQUEST_FORMAT: 'Gemini ปฏิเสธรูปแบบคำสั่งหรือ Tool',
+      TIMEOUT: 'Gemini ใช้เวลาตอบนานเกินกำหนด',
+      NETWORK: 'ไม่สามารถเชื่อมต่อ Gemini ได้'
+    }
+    const httpLabels = {400:'คำขอไม่ถูกต้อง',401:'ยืนยัน API Key ไม่สำเร็จ',403:'API Key ไม่มีสิทธิ์เรียกโมเดล',404:'ไม่พบโมเดลหรือโมเดลไม่รองรับ',429:'โควตาหมดหรือเรียกถี่เกินกำหนด',500:'Gemini มีข้อผิดพลาดภายใน',503:'Gemini มีผู้ใช้งานหนาแน่นหรือไม่พร้อมให้บริการ'}
+    const model = /^[a-zA-Z0-9._-]{1,100}$/.test(e.model || MODEL) ? (e.model || MODEL) : 'configured model'
+    console.warn('Gemini request failed', {status, kind, model})
+    return NextResponse.json({ error: 'Gemini ' + (status ? 'HTTP '+status : kind) + ' ('+model+'): ' + (labels[kind] || httpLabels[status] || 'เรียก API ไม่สำเร็จ'), code:kind }, { status: 502 })
   }
 
   // บันทึกประวัติ (โบนัส chat_logs) ถ้าสร้างตารางแล้ว ถ้าไม่มีก็ข้ามเงียบๆ
