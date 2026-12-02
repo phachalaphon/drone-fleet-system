@@ -71,11 +71,56 @@ async function callGemini(contents, deadline, opts = {}) {
   throw lastErr
 }
 
-async function handle(req) {
-  if (!process.env.GEMINI_API_KEY) {
-    return NextResponse.json({ error: 'ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์' }, { status: 500 })
+// Fast path for unambiguous all-time pilot flight-duration rankings.
+// Still uses authenticated Supabase and the same allowlisted query tool.
+function pilotRankingRequest(question) {
+  const q = question.trim().replace(/[?!？。]+$/u, '').replace(/\s+/g, ' ')
+  const patterns = [
+    /^(?:ขอ|ช่วยบอก|บอก)?\s*(?:รายชื่อ)?\s*นักบิน\s*(\d{1,2})?\s*(?:คน|อันดับ)?\s*(?:ที่)?\s*(?:มี)?\s*(?:เวลา(?:การ)?บิน|ชั่วโมงบิน|ระยะเวลาบิน)(?:รวม|สะสม)?\s*(?:มากที่สุด|สูงที่สุด|เยอะที่สุด)\s*(?:คือใคร|มีใครบ้าง|คือใครบ้าง|ใครบ้าง|ใคร)?\s*(?:ครับ|ค่ะ|หน่อย)?$/u,
+    /^(?:ขอ|ช่วยจัด|จัด)?\s*(?:อันดับ|top)\s*(\d{1,2})\s*(?:อันดับ|คน)?\s*นักบิน\s*(?:ที่)?\s*(?:มี)?\s*(?:เวลาบิน|ชั่วโมงบิน|ระยะเวลาบิน)(?:รวม|สะสม)?\s*(?:มากที่สุด|สูงที่สุด|เยอะที่สุด)?\s*(?:ครับ|ค่ะ|หน่อย)?$/iu,
+    /^นักบิน(?:คนไหน|ใคร)\s*(?:ที่)?\s*(?:มี)?\s*(?:เวลาบิน|ชั่วโมงบิน|ระยะเวลาบิน)(?:รวม|สะสม)?\s*(?:มากที่สุด|สูงที่สุด|เยอะที่สุด)\s*(?:ครับ|ค่ะ|หน่อย)?$/u,
+    /^top\s+(\d{1,2})\s+pilots?\s+by\s+(?:total\s+)?(?:flight time|flight hours|flight duration)$/i
+  ]
+  for (const pattern of patterns) {
+    const m = q.match(pattern)
+    if (m) {
+      const n = Number(m[1] || 1)
+      if (n >= 1 && n <= 50) return { n, english: /^top\b/i.test(q) }
+    }
   }
+  return null
+}
+async function answerPilotRanking(supabase, request) {
+  const args = {
+    dataset: 'flight_logs',
+    filters: [
+      {field:'pilot.full_name',op:'not_null'},
+      {field:'flight_duration_min',op:'not_null'}
+    ],
+    group_by: ['pilot_id','pilot.full_name'],
+    metrics: [
+      {op:'sum',field:'flight_duration_min',alias:'total_minutes'},
+      {op:'count',alias:'flights'}
+    ],
+    sort_by:'total_minutes',descending:true,limit:100
+  }
+  const r = await runTool(supabase,'query_fleet',args)
+  if (r.truncated) throw new Error('Ranking exceeds supported result size')
+  const sorted = [...r.rows].sort((a,b)=>Number(b.total_minutes)-Number(a.total_minutes)||Number(a.pilot_id)-Number(b.pilot_id))
+  const rows = sorted.slice(0,request.n)
+  const fmt = value => Number(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+  const lines = rows.map((r,i)=>request.english
+    ? (i+1)+'. '+r['pilot.full_name']+' — '+fmt(r.total_minutes/60)+' hours ('+fmt(r.total_minutes)+' min), '+r.flights+' flights'
+    : (i+1)+'. '+r['pilot.full_name']+' — '+fmt(r.total_minutes/60)+' ชั่วโมง ('+fmt(r.total_minutes)+' นาที), '+r.flights+' เที่ยวบิน')
+  const answer = rows.length ? [
+    request.english ? 'Top '+rows.length+' pilots by recorded total flight time:' : 'นักบิน '+rows.length+' อันดับแรกที่มีเวลาบินรวมมากที่สุด',
+    ...lines,
+    request.english ? 'Source: flight_logs joined to users; all recorded dates, non-null flight duration only. Ties ordered by pilot ID.' : 'คำนวณจาก flight_logs เชื่อม users รวมเวลาบินที่บันทึกไว้ทุกช่วงเวลา เฉพาะรายการที่มีระยะเวลาบิน หากเวลาเท่ากันเรียงตามรหัสนักบิน'
+  ].join('\n') : (request.english?'No recorded flight duration found.':'ไม่พบข้อมูลระยะเวลาบินของนักบิน')
+  return {answer,evidence:[{tool:'query_fleet',args:{...args,limit:request.n},source:r.source,rows,matched_count:r.matched_count,result_count:r.result_count,truncated:sorted.length>rows.length}]}
+}
 
+async function handle(req) {
   const deadline = Date.now() + TOTAL_BUDGET_MS
   // ต้องล็อกอินเท่านั้น: ใช้ token ของผู้ใช้เรียก Supabase (ผ่าน RLS)
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')
@@ -96,6 +141,20 @@ async function handle(req) {
     return NextResponse.json({ error: 'ไม่มีคำถาม' }, { status: 400 })
   }
   const question = String(last.text).slice(0, 1000)
+
+  const ranking = pilotRankingRequest(question)
+  if (ranking) {
+    try {
+      return NextResponse.json(await answerPilotRanking(supabase, ranking))
+    } catch (e) {
+      console.warn('Pilot ranking query failed', { name: e.name })
+      return NextResponse.json({ error: 'ไม่สามารถดึงข้อมูลเวลาบินจาก Supabase ได้ กรุณาตรวจสอบฐานข้อมูลและสิทธิ์การอ่าน' }, { status: 502 })
+    }
+  }
+
+  if (!process.env.GEMINI_API_KEY) {
+    return NextResponse.json({ error: 'ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์' }, { status: 500 })
+  }
 
   const contents = history.map((m) => ({
     role: m.role === 'user' ? 'user' : 'model',
