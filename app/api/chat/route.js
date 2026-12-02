@@ -120,6 +120,51 @@ async function answerPilotRanking(supabase, request) {
   return {answer,evidence:[{tool:'query_fleet',args:{...args,limit:request.n},source:r.source,rows,matched_count:r.matched_count,result_count:r.result_count,truncated:sorted.length>rows.length}]}
 }
 
+// Rank mechanics by average duration of completed repair/maintenance jobs.
+function mechanicRankingRequest(question) {
+  const q = question.trim().replace(/[?!？。]+$/u,'').replace(/\s+/g,' ')
+  const patterns = [
+    /^(?:ขอ|ช่วยบอก|บอก)?\s*(?:รายชื่อ)?\s*(?:ช่างซ่อม(?:บำรุง)?|ช่าง)\s*(?:ที่)?\s*(?:ซ่อมเร็วที่สุด|ใช้เวลาซ่อมน้อยที่สุด|ซ่อมเฉลี่ยเร็วที่สุด)\s*(?:จัดอันดับ(?:มา)?|อันดับแรก|จำนวน)?\s*(\d{1,2})?\s*(?:คน|อันดับ)?\s*(?:คือใคร|ใครบ้าง|มีใครบ้าง|ครับ|ค่ะ|หน่อย)?$/u,
+    /^(?:ขอ|ช่วยจัด|จัด)?\s*(?:อันดับ|top)?\s*(\d{1,2})\s*(?:อันดับ|คน)?\s*(?:ช่างซ่อม(?:บำรุง)?|ช่าง)\s*(?:ที่)?\s*(?:ซ่อมเร็วที่สุด|ใช้เวลาซ่อมน้อยที่สุด|ซ่อมเฉลี่ยเร็วที่สุด)\s*(?:คือใคร|ใครบ้าง|ครับ|ค่ะ|หน่อย)?$/iu,
+    /^(?:ช่างซ่อม(?:บำรุง)?|ช่าง)\s*(?:คนไหน|ใคร)\s*(?:ที่)?\s*(?:ซ่อมเร็วที่สุด|ใช้เวลาซ่อมน้อยที่สุด)\s*(?:ครับ|ค่ะ|หน่อย)?$/u,
+    /^top\s+(\d{1,2})\s+(?:fastest\s+mechanics|mechanics\s+by\s+(?:average\s+)?repair\s+time)$/i
+  ]
+  for (const pattern of patterns) {
+    const m = q.match(pattern)
+    if (m) {
+      const n = Number(m[1] || 1)
+      if (n >= 1 && n <= 50) return {n,english:/^top\b/i.test(q)}
+    }
+  }
+  return null
+}
+async function answerMechanicRanking(supabase, request) {
+  const args = {
+    dataset:'maintenance_records',
+    filters:[
+      {field:'status',op:'eq',value:'completed'},
+      {field:'mechanic.full_name',op:'not_null'},
+      {field:'repair_days',op:'not_null'},
+      {field:'repair_days',op:'gte',value:'0'}
+    ],
+    group_by:['mechanic_id','mechanic.full_name'],
+    metrics:[{op:'avg',field:'repair_days',alias:'avg_repair_days'},{op:'count',alias:'jobs'}],
+    sort_by:'avg_repair_days',descending:false,limit:100
+  }
+  const r=await runTool(supabase,'query_fleet',args)
+  if(r.truncated) throw Error('Ranking exceeds supported result size')
+  const sorted=[...r.rows].sort((a,b)=>a.avg_repair_days-b.avg_repair_days||b.jobs-a.jobs||Number(a.mechanic_id)-Number(b.mechanic_id))
+  const rows=sorted.slice(0,request.n)
+  const fmt=v=>Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+  const lines=rows.map((r,i)=>(i+1)+'. '+r['mechanic.full_name']+' — '+(request.english?'average '+fmt(r.avg_repair_days)+' days, '+r.jobs+' jobs':'ใช้เวลาซ่อมเฉลี่ย '+fmt(r.avg_repair_days)+' วัน ('+r.jobs+' งาน)'))
+  const answer=rows.length?[
+    request.english?'Top '+rows.length+' fastest mechanics by average completed job duration:':'รายชื่อช่างที่ซ่อมเร็วที่สุด '+rows.length+' อันดับ',
+    ...lines,
+    request.english?'Source: maintenance_records joined to users. Completed jobs only; end date minus start date. Ties favor more completed jobs, then mechanic ID.':'คำนวณจาก maintenance_records เชื่อม users เฉพาะงานซ่อมบำรุงที่เสร็จแล้ว โดยใช้วันสิ้นสุดลบวันเริ่มต้น แล้วหาเฉลี่ยรายช่าง หากเฉลี่ยเท่ากันให้คนที่ทำงานเสร็จมากกว่าอยู่ก่อน แล้วเรียงตามรหัสช่าง'
+  ].join('\n'):(request.english?'No completed jobs with valid dates found.':'ไม่พบงานซ่อมที่เสร็จแล้วและมีวันที่ครบถ้วน')
+  return {answer,evidence:[{tool:'query_fleet',args,source:r.source,rows,matched_count:r.matched_count,result_count:r.result_count,truncated:sorted.length>rows.length}]}
+}
+
 async function handle(req) {
   const deadline = Date.now() + TOTAL_BUDGET_MS
   // ต้องล็อกอินเท่านั้น: ใช้ token ของผู้ใช้เรียก Supabase (ผ่าน RLS)
@@ -141,6 +186,16 @@ async function handle(req) {
     return NextResponse.json({ error: 'ไม่มีคำถาม' }, { status: 400 })
   }
   const question = String(last.text).slice(0, 1000)
+
+  const mechanicRanking = mechanicRankingRequest(question)
+  if (mechanicRanking) {
+    try {
+      return NextResponse.json(await answerMechanicRanking(supabase, mechanicRanking))
+    } catch (e) {
+      console.warn('Mechanic ranking query failed', {name:e.name})
+      return NextResponse.json({error:'ไม่สามารถดึงข้อมูลระยะเวลาซ่อมจาก Supabase ได้ กรุณาตรวจสอบฐานข้อมูลและสิทธิ์การอ่าน'}, {status:502})
+    }
+  }
 
   const ranking = pilotRankingRequest(question)
   if (ranking) {
