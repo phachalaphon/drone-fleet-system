@@ -8,6 +8,10 @@ const EXAMPLES = [
   'โดรนเครื่องไหนค้างตรวจเกินกำหนดนานที่สุด',
   'ค่าบำรุงรักษารวมแยกตามประเภทงานเป็นเท่าไร',
   'ใบอนุญาตนักบินใครใกล้หมดอายุ',
+  'เปรียบเทียบจำนวนเที่ยวบินปี 2025 กับ 2026',
+  'นักบิน 5 คนที่มีเวลาบินมากที่สุด',
+  'จังหวัดไหนมีภารกิจมากที่สุด',
+  'โดรนพร้อมใช้งานมีกี่เครื่อง',
 ]
 
 function Evidence({ items }) {
@@ -19,8 +23,9 @@ function Evidence({ items }) {
         return (
           <details key={i} style={{ marginTop: 6 }}>
             <summary className="small">
-              หลักฐาน: Tool <b>{e.tool}</b> ({e.source}) • {e.rows?.length ?? 0} แถว
+              หลักฐาน: Tool <b>{e.tool}</b> ({e.source}) • แสดง {e.rows?.length ?? 0} แถว
             </summary>
+            {e.matched_count != null && <p className="small muted">ข้อมูลที่ตรงเงื่อนไข {e.matched_count} แถว{e.truncated ? ' (แสดงผลบางส่วน)' : ''}</p>}
             <p className="small muted">พารามิเตอร์: {JSON.stringify(e.args)}</p>
             {e.error && <p className="error small">{e.error}</p>}
             {cols.length > 0 && (
@@ -53,22 +58,6 @@ export default function ChatPage() {
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, loading])
-
-  const [diag, setDiag] = useState(null)
-  const runDiag = async (payload = { diag: true }) => {
-    setDiag('กำลังทดสอบ (ใช้เวลาไม่เกิน 1 นาที)...')
-    try {
-      const { data } = await supabase.auth.getSession()
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token}` },
-        body: JSON.stringify(payload),
-      })
-      setDiag(await res.text())
-    } catch (e) {
-      setDiag(String(e.message))
-    }
-  }
 
   const send = async (text) => {
     const q = (text ?? input).trim()
@@ -128,13 +117,6 @@ export default function ChatPage() {
         <div ref={bottom} />
       </section>
 
-      <details style={{ marginBottom: 12 }}>
-        <summary className="small muted">ทดสอบการเชื่อมต่อ LLM (สำหรับตรวจปัญหา)</summary>
-        <button type="button" className="btn" onClick={() => runDiag({ listModels: true })}>ดูรายชื่อโมเดลที่ใช้ได้</button>{' '}
-        <button type="button" className="btn" onClick={() => runDiag({ diag: true })}>เริ่มทดสอบความเร็ว</button>
-        {diag && <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{diag}</pre>}
-      </details>
-
       <form
         className="chat-form"
         onSubmit={(e) => {
@@ -144,7 +126,7 @@ export default function ChatPage() {
       >
         <input
           value={input}
-          maxLength={500}
+          maxLength={1000}
           onChange={(e) => setInput(e.target.value)}
           placeholder="พิมพ์คำถาม..."
         />
